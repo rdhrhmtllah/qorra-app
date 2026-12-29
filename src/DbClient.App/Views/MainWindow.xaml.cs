@@ -434,6 +434,12 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        if (KeyGestures.Is("app.switchConnection", e) && _vm.ActiveConnection is not null)
+        {
+            ShowSwitcher();
+            e.Handled = true;
+            return;
+        }
         var search = KeyGestures.Is("app.search", e);
         if (search || Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
         {
@@ -516,6 +522,66 @@ public partial class MainWindow : Window
     {
         _vm.OpenGotoItemCommand.Execute(node);
         Dispatcher.BeginInvoke(() => ContentHost.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)), DispatcherPriority.Loaded);
+    }
+
+    private IInputElement? _switcherReturnFocus;
+
+    private void OnOpenSwitcher(object sender, RoutedEventArgs e) => ShowSwitcher();
+
+    private void ShowSwitcher()
+    {
+        if (!_vm.IsSwitcherOpen)
+        {
+            _switcherReturnFocus = Keyboard.FocusedElement;
+            _vm.OpenSwitcherCommand.Execute(null);
+        }
+        Dispatcher.BeginInvoke(() => { SwitcherBox.Focus(); SwitcherBox.SelectAll(); }, DispatcherPriority.Input);
+    }
+
+    private void CloseSwitcher()
+    {
+        _vm.CloseSwitcherCommand.Execute(null);
+        _switcherReturnFocus?.Focus();
+    }
+
+    private void OnSwitcherKeyDown(object sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Escape:
+                CloseSwitcher();
+                break;
+            case Key.Enter:
+                var command = Keyboard.Modifiers switch
+                {
+                    ModifierKeys.None => _vm.SwitchConnectionCommand,
+                    ModifierKeys.Shift => _vm.QueryConnectionCommand,
+                    ModifierKeys.Control => (System.Windows.Input.ICommand)_vm.OpenConnectionWindowCommand,
+                    _ => null,
+                };
+                command?.Execute(null);
+                break;
+            case Key.Down or Key.Up when SwitcherList.Items.Count > 0:
+                var count = SwitcherList.Items.Count;
+                SwitcherList.SelectedIndex = (SwitcherList.SelectedIndex + (e.Key == Key.Down ? 1 : -1) + count) % count;
+                SwitcherList.ScrollIntoView(SwitcherList.SelectedItem);
+                break;
+            default:
+                return;
+        }
+        e.Handled = true;
+    }
+
+    private void OnSwitcherItemClick(object sender, MouseButtonEventArgs e)
+    {
+        if (IsInsideButton(e.OriginalSource)) return;
+        if (ItemsControl.ContainerFromElement(SwitcherList, (DependencyObject)e.OriginalSource) is ListBoxItem { DataContext: ConnectionProfile profile })
+            _vm.SwitchConnectionCommand.Execute(profile);
+    }
+
+    private void OnSwitcherBackdropMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource == Switcher) CloseSwitcher();
     }
 
     private void OnSearchPreviewKeyDown(object sender, KeyEventArgs e)

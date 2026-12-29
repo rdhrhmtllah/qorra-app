@@ -31,12 +31,12 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Dictionary<DatabaseConnection, SchemaCatalog> _catalogs = [];
     private int _queryCount;
 
-    public Action<ConnectionProfile?>? OpenInNewWindow { get; set; }
+    public Action<ConnectionProfile?, bool>? OpenInNewWindow { get; set; }
     public Func<Guid, MainViewModel?>? FindOtherWindow { get; set; }
     public Action? BringToFront { get; set; }
 
     [RelayCommand]
-    private void NewWindow() => OpenInNewWindow?.Invoke(null);
+    private void NewWindow() => OpenInNewWindow?.Invoke(null, false);
 
     public void Detach()
     {
@@ -85,6 +85,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasNoMatches));
         UpdateGroups();
         UpdateRecent();
+        if (IsSwitcherOpen) FilterSwitcher();
     }
 
     [ObservableProperty]
@@ -255,24 +256,27 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnSearchTextChanged(string value)
     {
-        var terms = value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var terms = Terms(value);
         ApplyConnectionFilter();
         ObjectFilter = terms.Length == 0 ? null
             : node => node.Kind == SchemaNodeKind.Schema || terms.All(t => node.Name.Contains(t, StringComparison.OrdinalIgnoreCase));
         if (IsSchemaTree) FilterTree();
     }
 
+    private static string[] Terms(string text) => text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static bool Matches(ConnectionProfile p, string[] terms)
+    {
+        var haystack = $"{p.Name} {ProfileText.Location(p)} {ProfileText.KindName(p.Kind)} {ConnectionTags.NameFor(p.Color)}";
+        return terms.All(t => haystack.Contains(t, StringComparison.OrdinalIgnoreCase));
+    }
+
     private void ApplyConnectionFilter()
     {
-        var terms = SearchText.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        bool Matches(ConnectionProfile p)
-        {
-            var haystack = $"{p.Name} {ProfileText.Location(p)} {ProfileText.KindName(p.Kind)} {ConnectionTags.NameFor(p.Color)}";
-            return terms.All(t => haystack.Contains(t, StringComparison.OrdinalIgnoreCase));
-        }
+        var terms = Terms(SearchText);
         var group = SelectedGroup?.Key;
-        HomeFilter = terms.Length == 0 && group is null ? null : p => Matches(p) && (group is null || GroupOf(p) == group);
-        SidebarFilter = terms.Length == 0 ? null : Matches;
+        HomeFilter = terms.Length == 0 && group is null ? null : p => Matches(p, terms) && (group is null || GroupOf(p) == group);
+        SidebarFilter = terms.Length == 0 ? null : p => Matches(p, terms);
         OnPropertyChanged(nameof(HasNoMatches));
     }
 
@@ -380,18 +384,21 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task ConnectAsync(ConnectionProfile? target, CancellationToken ct)
     {
         var profile = Target(target)!;
+        var switching = _switchingTo == profile;
+        _switchingTo = null;
         if (ActiveConnection?.Id != profile.Id && FindOtherWindow?.Invoke(profile.Id) is { } other)
         {
             other.BringToFront?.Invoke();
             return;
         }
-        if (OpenInNewWindow is not null && ActiveConnection?.Id != profile.Id
+        if (OpenInNewWindow is not null && !switching && ActiveConnection?.Id != profile.Id
             && (_session is not null || _settings.NewWindowPerConnection && !OpenedForConnection))
         {
-            OpenInNewWindow(profile);
+            OpenInNewWindow(profile, false);
             return;
         }
-        if (_session is not null && !await ConfirmDiscardChangesAsync()) return;
+        var accepted = switching ? LostOnSwitch() : [];
+        if (_session is not null && !await (switching ? ConfirmSwitchAsync(profile, accepted) : ConfirmDiscardChangesAsync())) return;
         var driver = DriverFor(profile.Kind);
         SetStatus($"Connecting to {profile.Name}…");
         try
@@ -399,6 +406,14 @@ public sealed partial class MainViewModel : ObservableObject
             var password = _credentials.Get(profile.Id, CredentialStore.Password);
             var sshSecret = _credentials.Get(profile.Id, CredentialStore.SshSecret);
             var session = await Task.Run(() => driver.ConnectAsync(profile, password, sshSecret, ct), ct);
+            if (switching && _session is not null
+                && (Sheet is not null || !await ConfirmSwitchAsync(profile, [.. LostOnSwitch().Except(accepted)])))
+            {
+                await session.DisposeAsync();
+                SetStatus("Connected");
+                if (Sheet is not null) Notify($"Still on {ActiveConnection?.Name}", $"Close the open dialog, then switch to {profile.Name} again.");
+                return;
+            }
             if (_detached || !Connections.Contains(profile))
             {
                 await session.DisposeAsync();
@@ -423,7 +438,7 @@ public sealed partial class MainViewModel : ObservableObject
             (_lastDatabase, _lastSchema) = (state?.Database, state?.Schema);
             _tabsDatabase = _lastDatabase ?? session.Database;
             _ = LoadDatabasesAsync();
-            if (state is not null && _settings.RestoreTabs) _ = RestoreTabsAsync(state);
+            _tabsRestored = state is not null && _settings.RestoreTabs ? RestoreTabsAsync(state) : Task.CompletedTask;
             Touch();
             LoadHistory();
             SetStatus("Connected");
@@ -473,8 +488,10 @@ public sealed partial class MainViewModel : ObservableObject
         Tabs.Clear();
         _parked.Clear();
         _tabsDatabase = null;
+        _queryCount = 0;
         _openSession = null;
         CloseGoto();
+        CloseSwitcher();
         _catalogs.Clear();
         _ = _session?.DisposeAsync().AsTask();
         foreach (var opening in _databases.Values) _ = DisposeWhenOpenAsync(opening);
@@ -853,6 +870,7 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task OpenGotoAsync()
     {
         if (_session is null || CurrentDatabase is not { } database) return;
+        CloseSwitcher();
         var version = ++_gotoVersion;
         _gotoAll = [];
         GotoText = "";

@@ -12,6 +12,7 @@ public static class Keymap
         new("app.settings", "Settings", "Global", "Ctrl+,"),
         new("app.search", "Search", "Global", "Ctrl+K"),
         new("app.goto", "Go to object", "Global", "Ctrl+P"),
+        new("app.switchConnection", "Switch connection", "Global", "Ctrl+Shift+O"),
         new("app.closeConnection", "Close connection", "Global", "Ctrl+Shift+W"),
         new("app.toggleSidebar", "Toggle sidebar", "Global", "Ctrl+B"),
         new("app.explorer", "Show explorer", "Global", "Ctrl+Shift+E"),

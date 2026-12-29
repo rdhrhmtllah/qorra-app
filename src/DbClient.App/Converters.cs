@@ -19,12 +19,15 @@ public static class Converters
     public static readonly ProfileSubtitleConverter ProfileSubtitle = new();
     public static readonly ProfileSubtitleConverter ProfileAddress = new() { IncludeKind = false };
     public static readonly EqualsConverter AreEqual = new();
+    public static readonly EqualsConverter NotEqualToVisible = new() { Invert = true };
     public static readonly FuncConverter NullToBool = new(v => v is not null);
     public static readonly FuncConverter IsNull = new(v => v is null);
     public static readonly FuncConverter Not = new(v => v is not true);
     public static readonly IsValueConverter Is = new();
     public static readonly FuncConverter Upper = new(v => (v as string)?.ToUpperInvariant() ?? "");
     public static readonly FuncConverter TagName = new(v => ConnectionTags.NameFor(v as string) ?? "");
+    public static readonly FuncConverter ProfileSummary = new(v => v is ConnectionProfile p
+        ? ConnectionTags.NameFor(p.Color) is { } tag ? $"{tag} · {ProfileText.Describe(p)}" : ProfileText.Describe(p) : "");
     public static readonly FuncConverter ProfileLocation = new(v => v is ConnectionProfile p ? ProfileText.Location(p) : "");
     public static readonly FuncConverter RelativeTime = new(v => v is DateTime t ? Relative(t) : "Never");
     public static readonly FuncConverter KindName = new(v => v is DatabaseKind k ? ProfileText.KindName(k) : "");
@@ -125,9 +128,11 @@ public sealed class FuncConverter(Func<object?, object> convert) : IValueConvert
 
 public sealed class EqualsConverter : IMultiValueConverter
 {
+    public bool Invert { get; set; }
+
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
-        var equal = values.Length >= 2 && values[0] is not null && values.Skip(1).All(v => Equals(v, values[0]));
+        var equal = values.Length >= 2 && values[0] is not null && values.Skip(1).All(v => Equals(v, values[0])) != Invert;
         if (targetType == typeof(Visibility)) return equal ? Visibility.Visible : Visibility.Collapsed;
         return equal;
     }
