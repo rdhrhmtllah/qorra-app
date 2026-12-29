@@ -5,25 +5,48 @@ namespace DbClient.App.Services;
 
 public static class KeyGestures
 {
+    private sealed record Gesture((Key Key, ModifierKeys Modifiers) Keys, (Key Key, ModifierKeys Modifiers)? First);
+
+    private static (Key Key, ModifierKeys Modifiers)? _chord;
+
     public static event EventHandler? Changed;
 
-    public static void Apply(IReadOnlyDictionary<string, string> overrides)
+    public static void Apply(string preset, IReadOnlyDictionary<string, string> overrides)
     {
-        _current = Build(overrides);
+        _current = Build(preset, overrides);
+        _chord = null;
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
-    private static Dictionary<string, (Key, ModifierKeys)?> Build(IReadOnlyDictionary<string, string> overrides) =>
-        Keymap.Actions.ToDictionary(a => a.Id, a => Parse(overrides.TryGetValue(a.Id, out var o) ? o : a.Default));
+    private static Dictionary<string, Gesture?> Build(string preset, IReadOnlyDictionary<string, string> overrides) =>
+        Keymap.Resolve(preset, overrides).ToDictionary(k => k.Key, k => ParseGesture(k.Value));
 
-    public static string Text(string id) => _current.GetValueOrDefault(id) is { } g ? Format(g.Key, g.Modifiers) : "";
-
-    public static bool Is(string id, KeyEventArgs e)
+    private static Gesture? ParseGesture(string text) => text.Split(' ', StringSplitOptions.RemoveEmptyEntries) switch
     {
-        if (_current.GetValueOrDefault(id) is not { } g) return false;
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        return Normalize(key) == g.Key && Keyboard.Modifiers == g.Modifiers;
+        [var keys] when Parse(keys) is { } k => new(k, null),
+        [var first, var keys] when Parse(first) is { } f && Parse(keys) is { } k => new(k, f),
+        _ => null,
+    };
+
+    public static string Text(string id) => _current.GetValueOrDefault(id) is not { } g ? ""
+        : (g.First is { } first ? Format(first.Key, first.Modifiers) + " " : "") + Format(g.Keys.Key, g.Keys.Modifiers);
+
+    public static bool Is(string id, KeyEventArgs e) => _current.GetValueOrDefault(id) is { } g && g.First == _chord && g.Keys == Pressed(e);
+
+    /// <summary>Text of the first half of a two-step shortcut, while waiting for the second.</summary>
+    public static string? Chord => _chord is { } c ? Format(c.Key, c.Modifiers) : null;
+
+    public static bool StartChord(KeyEventArgs e)
+    {
+        var pressed = Pressed(e);
+        if (_chord is not null || !_current.Values.Any(g => g?.First == pressed)) return false;
+        _chord = pressed;
+        return true;
     }
+
+    public static void EndChord() => _chord = null;
+
+    private static (Key Key, ModifierKeys Modifiers) Pressed(KeyEventArgs e) => (Normalize(e.Key == Key.System ? e.SystemKey : e.Key), Keyboard.Modifiers);
 
     private static Key Normalize(Key key) => key switch
     {
@@ -41,7 +64,7 @@ public static class KeyGestures
         ["PgUp"] = Key.PageUp, ["PgDn"] = Key.PageDown,
     };
 
-    private static Dictionary<string, (Key Key, ModifierKeys Modifiers)?> _current = Build(new Dictionary<string, string>());
+    private static Dictionary<string, Gesture?> _current = Build("Qorra", new Dictionary<string, string>());
 
     public static (Key Key, ModifierKeys Modifiers)? Parse(string? text)
     {
@@ -78,11 +101,12 @@ public static class KeyGestures
         return string.Join('+', parts);
     }
 
+    public static bool IsModifier(KeyEventArgs e) => (e.Key == Key.System ? e.SystemKey : e.Key) is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift
+        or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin;
+
     public static string? FromEvent(KeyEventArgs e)
     {
-        var key = Normalize(e.Key == Key.System ? e.SystemKey : e.Key);
-        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin
-            or Key.None or Key.DeadCharProcessed or Key.ImeProcessed) return null;
-        return Format(key, Keyboard.Modifiers);
+        var (key, modifiers) = Pressed(e);
+        return IsModifier(e) || key is Key.None or Key.DeadCharProcessed or Key.ImeProcessed ? null : Format(key, modifiers);
     }
 }

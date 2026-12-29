@@ -440,6 +440,12 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        if (KeyGestures.Is("tab.next", e) || KeyGestures.Is("tab.previous", e))
+        {
+            (KeyGestures.Is("tab.next", e) ? _vm.NextTabCommand : _vm.PreviousTabCommand).Execute(null);
+            e.Handled = true;
+            return;
+        }
         var search = KeyGestures.Is("app.search", e);
         if (search || Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
         {

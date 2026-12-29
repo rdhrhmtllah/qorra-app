@@ -26,7 +26,8 @@ public sealed partial class ShortcutItem(KeyAction action) : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsChanged))]
     public partial string Baseline { get; set; } = "";
 
-    public string[] Parts => Keys.Length == 0 ? [] : Keys.EndsWith("++", StringComparison.Ordinal) ? [.. Keys[..^2].Split('+'), "+"] : Keys.Split('+');
+    public string[] Parts => [.. Keys.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .SelectMany(k => k.EndsWith("++", StringComparison.Ordinal) ? [.. k[..^2].Split('+'), "+"] : k.Split('+'))];
     public bool IsChanged => Keys != Baseline;
 
     [ObservableProperty]
@@ -269,9 +270,9 @@ public sealed partial class SettingsViewModel : SheetViewModel
         get => _settings.KeymapPreset;
         set
         {
-            if (value == _settings.KeymapPreset || !Keymap.Presets.TryGetValue(value, out var preset)) return;
+            if (value == _settings.KeymapPreset || !Keymap.Presets.ContainsKey(value)) return;
             _settings.KeymapPreset = value;
-            _settings.Shortcuts = new Dictionary<string, string>(preset);
+            _settings.Shortcuts = [];
             LoadShortcuts();
             ApplyLive();
             OnPropertyChanged();
@@ -280,11 +281,10 @@ public sealed partial class SettingsViewModel : SheetViewModel
 
     private void LoadShortcuts()
     {
-        var preset = Keymap.Presets.GetValueOrDefault(_settings.KeymapPreset);
         foreach (var s in Shortcuts)
         {
-            s.Baseline = preset?.GetValueOrDefault(s.Action.Id) ?? s.Action.Default;
-            s.Keys = _settings.Shortcuts.TryGetValue(s.Action.Id, out var o) ? o : s.Action.Default;
+            s.Baseline = Keymap.KeysFor(_settings.KeymapPreset, s.Action);
+            s.Keys = _settings.Shortcuts.TryGetValue(s.Action.Id, out var o) ? o : s.Baseline;
         }
         FindConflicts();
     }
@@ -293,9 +293,11 @@ public sealed partial class SettingsViewModel : SheetViewModel
     {
         foreach (var s in Shortcuts)
         {
-            var other = s.Keys.Length == 0 ? null : Shortcuts.FirstOrDefault(o => o != s && o.Keys == s.Keys
-                && (o.Scope == s.Scope || o.Scope is "Global" or "Tabs" || s.Scope is "Global" or "Tabs"));
-            s.Conflict = other is null ? null : $"Also {other.Name}";
+            var others = Shortcuts.Where(o => Keymap.Clash(s.Action, s.Keys, o.Action, o.Keys)).ToList();
+            var other = others.Find(o => o.IsChanged == s.IsChanged) ?? others.FirstOrDefault();
+            s.Conflict = other is null ? null
+                : (other.IsChanged == s.IsChanged ? "Also " : s.IsChanged ? "Replaces " : "Used by ") + other.Name
+                    + (others.Count > 1 ? $" +{others.Count - 1}" : "");
         }
     }
 
@@ -309,7 +311,7 @@ public sealed partial class SettingsViewModel : SheetViewModel
     {
         item.IsRecording = false;
         if (keys is null) return;
-        if (keys == item.Action.Default) _settings.Shortcuts.Remove(item.Action.Id);
+        if (keys == item.Baseline) _settings.Shortcuts.Remove(item.Action.Id);
         else _settings.Shortcuts[item.Action.Id] = keys;
         item.Keys = keys;
         FindConflicts();
@@ -322,7 +324,7 @@ public sealed partial class SettingsViewModel : SheetViewModel
     [RelayCommand]
     private void ResetShortcuts()
     {
-        _settings.Shortcuts = Keymap.Presets.TryGetValue(_settings.KeymapPreset, out var p) ? new Dictionary<string, string>(p) : [];
+        _settings.Shortcuts = [];
         LoadShortcuts();
         ApplyLive();
     }

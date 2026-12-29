@@ -93,7 +93,7 @@
                         <TextBlock Text="&#xE13C;" Style="{DynamicResource Text.Icon}" FontSize="11" Margin="0,0,7,0"
                                    Foreground="{DynamicResource Brush.Text.OnFill}" />
                         <TextBlock Text="Run" />
-                        <TextBlock Text="Ctrl ⏎" Margin="8,1,0,0" FontSize="11" FontFamily="{DynamicResource Font.Mono}" Opacity="0.8" VerticalAlignment="Center" />
+                        <TextBlock x:Name="RunKeys" Margin="8,1,0,0" FontSize="11" FontFamily="{DynamicResource Font.Mono}" Opacity="0.8" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button Style="{DynamicResource Button.Ghost}" Padding="10,4" Margin="6,0,0,0" Click="OnRunAll" Content="Run all"
@@ -113,12 +113,12 @@
                            PreviewKeyDown="OnEditorPreviewKeyDown"
                            AutomationProperties.Name="SQL editor">
             <avalon:TextEditor.ContextMenu>
-                <ContextMenu>
-                    <MenuItem Header="Run statement" InputGestureText="Ctrl+Enter" Click="OnRun" />
-                    <MenuItem Header="Run all" InputGestureText="Ctrl+Shift+Enter" Click="OnRunAll" />
+                <ContextMenu Opened="OnContextMenuOpened">
+                    <MenuItem Header="Run statement" Tag="editor.run" Click="OnRun" />
+                    <MenuItem Header="Run all" Tag="editor.runScript" Click="OnRunAll" />
                     <Separator />
-                    <MenuItem Header="Format SQL" InputGestureText="Ctrl+Alt+L" Click="OnFormat" />
-                    <MenuItem Header="Toggle comment" InputGestureText="Ctrl+/" Click="OnToggleComment" />
+                    <MenuItem Header="Format SQL" Tag="editor.format" Click="OnFormat" />
+                    <MenuItem Header="Toggle comment" Tag="editor.comment" Click="OnToggleComment" />
                     <Separator />
                     <MenuItem Header="Cut" Command="ApplicationCommands.Cut" />
                     <MenuItem Header="Copy" Command="ApplicationCommands.Copy" />
@@ -128,6 +128,14 @@
                 </ContextMenu>
             </avalon:TextEditor.ContextMenu>
         </avalon:TextEditor>
+
+        <Border x:Name="GotoLinePanel" Grid.Row="1" Style="{DynamicResource Border.Popup}" Width="280" Margin="0,6,0,0" Padding="8"
+                HorizontalAlignment="Center" VerticalAlignment="Top" Visibility="Collapsed" LostKeyboardFocus="OnGotoLineLostFocus">
+            <StackPanel>
+                <TextBox x:Name="GotoLineBox" PreviewKeyDown="OnGotoLineKeyDown" themes:Hint.Text="12 or 12:5" AutomationProperties.Name="Go to line" />
+                <TextBlock x:Name="GotoLineText" Style="{DynamicResource Text.Muted}" Margin="4,7,0,1" />
+            </StackPanel>
+        </Border>
 
         <GridSplitter x:Name="ResultsSplitter" Grid.Row="2" Height="5" Margin="0,-2" HorizontalAlignment="Stretch" ResizeDirection="Rows" Panel.ZIndex="1" />
         <Border Grid.Row="2" Height="1" Background="{DynamicResource Brush.Border.Subtle}" IsHitTestVisible="False" />

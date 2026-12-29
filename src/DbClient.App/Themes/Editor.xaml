@@ -61,6 +61,7 @@
                     <Border Background="{DynamicResource Brush.Bg.SurfaceRaised}" BorderBrush="{DynamicResource Brush.Border.Default}"
                             BorderThickness="1" CornerRadius="{DynamicResource Radius.Medium}" Effect="{DynamicResource Shadow.Popup}"
                             HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,18,0" Padding="4" Cursor="Arrow">
+                        <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <TextBox Name="PART_searchTextBox" Width="200" Margin="0,0,4,0" VerticalContentAlignment="Center"
                                      t:Hint.Text="Find"
@@ -78,7 +79,21 @@
                             <Button Style="{StaticResource SearchAction}" Content="&#xE1B2;" ToolTip="Close (Esc)"
                                     Command="search:SearchCommands.CloseSearchPanel" />
                         </StackPanel>
+                        <StackPanel x:Name="ReplaceRow" Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
+                            <TextBox x:Name="ReplaceBox" Width="200" Margin="0,0,4,0" VerticalContentAlignment="Center" t:Hint.Text="Replace"
+                                     Text="{Binding (t:Replace.Text), RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <Button Style="{DynamicResource Button.Ghost}" MinHeight="26" Padding="8,0" Content="Replace" ToolTip="Replace (Enter)"
+                                    Command="{x:Static t:Replace.Next}" />
+                            <Button Style="{DynamicResource Button.Ghost}" MinHeight="26" Padding="8,0" Content="All" ToolTip="Replace all"
+                                    Command="{x:Static t:Replace.All}" />
+                        </StackPanel>
+                        </StackPanel>
                     </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="t:Replace.IsOpen" Value="True">
+                            <Setter TargetName="ReplaceRow" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

@@ -1491,6 +1491,17 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void NextTab() => StepTab(1);
+
+    [RelayCommand]
+    private void PreviousTab() => StepTab(-1);
+
+    private void StepTab(int by)
+    {
+        if (Tabs.Count > 1 && SelectedTab is { } tab) SelectedTab = Tabs[(Tabs.IndexOf(tab) + by + Tabs.Count) % Tabs.Count];
+    }
+
+    [RelayCommand]
     private Task CloseTabAsync(ResultTabViewModel? tab) => TryCloseTabAsync(tab ?? SelectedTab);
 
     private async Task<bool> TryCloseTabAsync(ResultTabViewModel? tab)
@@ -1615,6 +1626,18 @@ public sealed partial class MainViewModel : ObservableObject
             ImportFrom = ImportFromAppAsync,
             ManageKnownHosts = () => ShowSheetAsync(new KnownHostsViewModel(Connections, ForgetHostKey)),
         });
+        SaveSettings();
+    }
+
+    public void ChangeSettings(Action<AppSettings> change)
+    {
+        change(_settings);
+        SettingsViewModel.Apply(_settings);
+        SaveSettings();
+    }
+
+    private void SaveSettings()
+    {
         try { _settingsStore.Save(_settings); }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {

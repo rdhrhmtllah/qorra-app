@@ -35,12 +35,20 @@ public partial class QueryTabView : UserControl
     private (int Start, string Sql) _run;
     private ToolTip? _problemTip;
     private readonly SemanticColorizer _semantic;
+    private readonly SearchPanel _search;
+    private readonly EditorCursors _cursors;
+    private readonly Dictionary<string, Action> _commands;
 
     public QueryTabView()
     {
         EditorColors.EnsureEditorResources();
         InitializeComponent();
-        SearchPanel.Install(Editor).SetResourceReference(SearchPanel.MarkerBrushProperty, "Brush.Accent.Subtle");
+        _search = SearchPanel.Install(Editor);
+        _search.SetResourceReference(SearchPanel.MarkerBrushProperty, "Brush.Accent.Subtle");
+        _search.PreviewKeyDown += OnSearchPreviewKeyDown;
+        Replace.Install(_search, Editor);
+        _cursors = new EditorCursors(Editor);
+        _commands = EditorCommands();
         Editor.TextArea.TextView.BackgroundRenderers.Add(_statement);
         Editor.TextArea.TextView.BackgroundRenderers.Add(_brackets);
         _suggestTimer.Tick += (_, _) =>
@@ -61,6 +69,8 @@ public partial class QueryTabView : UserControl
             _suggestTimer.Stop();
             _completionCts?.Cancel();
             _completion?.Close();
+            EndChord();
+            _cursors.Clear();
             if (_vm is not null)
             {
                 _vm.PropertyChanged -= OnVmPropertyChanged;
@@ -93,9 +103,12 @@ public partial class QueryTabView : UserControl
             Refilter();
             HighlightStatement();
             MatchBrackets();
-            if (_vm is not null) _vm.Caret = $"Ln {Editor.TextArea.Caret.Line}, Col {Editor.TextArea.Caret.Column}";
+            _problemTip?.SetCurrentValue(System.Windows.Controls.ToolTip.IsOpenProperty, false);
+            ShowCaret();
         };
         Editor.TextArea.SelectionChanged += (_, _) => HighlightStatement();
+        Editor.TextArea.LostKeyboardFocus += (_, _) => EndChord();
+        _cursors.Changed += (_, _) => ShowCaret();
         PreviewKeyDown += (_, e) =>
         {
             if (_vm is null || !KeyGestures.Is("editor.toggleResults", e)) return;
@@ -192,25 +205,187 @@ public partial class QueryTabView : UserControl
         menu.IsOpen = true;
     }
 
+    private Dictionary<string, Action> EditorCommands() => new()
+    {
+        ["editor.run"] = () => Run(all: Prefs.RunTarget == "Script"),
+        ["editor.runAlt"] = () => Run(all: Prefs.RunTarget == "Script"),
+        ["editor.runScript"] = () => Run(all: Prefs.RunTarget != "Script"),
+        ["editor.complete"] = () => _ = ShowCompletionAsync(explicitRequest: true),
+        ["editor.format"] = () => Format(),
+        ["editor.formatSelection"] = () => Format(),
+        ["editor.comment"] = ToggleComment,
+        ["editor.duplicate"] = Duplicate,
+        ["editor.save"] = () => Save(saveAs: false),
+        ["editor.saveAs"] = () => Save(saveAs: true),
+        ["editor.moveUp"] = () => Edit((t, c) => TextCommands.MoveLines(t, c, -1)),
+        ["editor.moveDown"] = () => Edit((t, c) => TextCommands.MoveLines(t, c, 1)),
+        ["editor.copyUp"] = () => Edit((t, c) => TextCommands.CopyLines(t, c, -1)),
+        ["editor.copyDown"] = () => Edit((t, c) => TextCommands.CopyLines(t, c, 1)),
+        ["editor.deleteLine"] = () => Edit(TextCommands.DeleteLines),
+        ["editor.lineBelow"] = () => Edit((t, c) => TextCommands.InsertLine(t, c, above: false)),
+        ["editor.lineAbove"] = () => Edit((t, c) => TextCommands.InsertLine(t, c, above: true)),
+        ["editor.indent"] = () => Edit((t, c) => TextCommands.Indent(t, c, Prefs.TabSize, Prefs.InsertSpaces)),
+        ["editor.outdent"] = () => Edit((t, c) => TextCommands.Outdent(t, c, Prefs.TabSize)),
+        ["editor.commentAdd"] = () => Edit((t, c) => TextCommands.Comment(t, c, CommentMode.Add)),
+        ["editor.commentRemove"] = () => Edit((t, c) => TextCommands.Comment(t, c, CommentMode.Remove)),
+        ["editor.blockComment"] = () => Edit(TextCommands.BlockComment),
+        ["editor.trimSpace"] = () => Edit(TextCommands.TrimTrailingSpace),
+        ["editor.redoAlt"] = () => Editor.Redo(),
+        ["editor.nextMatch"] = () => _cursors.NextMatch(move: false),
+        ["editor.moveToNextMatch"] = () => _cursors.NextMatch(move: true),
+        ["editor.allMatches"] = () => _cursors.AllMatches(word: false),
+        ["editor.allWords"] = () => _cursors.AllMatches(word: true),
+        ["editor.cursorAbove"] = () => _cursors.Select(TextCommands.AddCursorVertically(Editor.Text, _cursors.All, -1)),
+        ["editor.cursorBelow"] = () => _cursors.Select(TextCommands.AddCursorVertically(Editor.Text, _cursors.All, 1)),
+        ["editor.cursorLineEnds"] = () => _cursors.Select(TextCommands.CursorsAtLineEnds(Editor.Text, _cursors.All)),
+        ["editor.cursorUndo"] = _cursors.Undo,
+        ["editor.selectLine"] = () => _cursors.Select(TextCommands.SelectLines(Editor.Text, _cursors.All)),
+        ["editor.expandSelection"] = _cursors.Expand,
+        ["editor.shrinkSelection"] = _cursors.Shrink,
+        ["editor.gotoLine"] = OpenGotoLine,
+        ["editor.gotoBracket"] = GoToBracket,
+        ["editor.nextProblem"] = () => GoToProblem(1),
+        ["editor.previousProblem"] = () => GoToProblem(-1),
+        ["editor.replace"] = OpenReplace,
+        ["editor.scrollUp"] = Editor.LineUp,
+        ["editor.scrollDown"] = Editor.LineDown,
+        ["editor.scrollPageUp"] = Editor.PageUp,
+        ["editor.scrollPageDown"] = Editor.PageDown,
+        ["editor.wordWrap"] = () => Main?.ChangeSettings(s => s.WordWrap = !s.WordWrap),
+        ["editor.zoomIn"] = () => Zoom(1),
+        ["editor.zoomOut"] = () => Zoom(-1),
+        ["editor.shortcuts"] = () => Main?.ShowShortcutsCommand.Execute(null),
+    };
+
     private void OnEditorPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        var mods = Keyboard.Modifiers;
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        var scriptFirst = Prefs.RunTarget == "Script";
-        if (KeyGestures.Is("editor.run", e) || KeyGestures.Is("editor.runAlt", e)) Run(all: scriptFirst);
-        else if (KeyGestures.Is("editor.runScript", e)) Run(all: !scriptFirst);
-        else if (KeyGestures.Is("editor.complete", e)) _ = ShowCompletionAsync(explicitRequest: true);
-        else if (KeyGestures.Is("editor.format", e)) Format();
-        else if (KeyGestures.Is("editor.comment", e)) ToggleComment();
-        else if (KeyGestures.Is("editor.duplicate", e)) Duplicate();
-        else if (KeyGestures.Is("editor.save", e)) Save(saveAs: false);
-        else if (KeyGestures.Is("editor.saveAs", e)) Save(saveAs: true);
-        else if (KeyGestures.Is("editor.moveUp", e)) MoveLines(-1);
-        else if (KeyGestures.Is("editor.moveDown", e)) MoveLines(1);
+        if (KeyGestures.IsModifier(e)) return;
+        var chord = KeyGestures.Chord is not null;
+        e.Handled = RunCommand(e) || chord || HandleSearchKey(e) || _cursors.HandleKey(e)
+            || e.Key == Key.Back && Keyboard.Modifiers == ModifierKeys.None && Prefs.AutoClosePairs && SqlPairs.DeletePair(Editor);
+        if (chord) EndChord();
+        else if (!e.Handled && KeyGestures.StartChord(e))
+        {
+            e.Handled = true;
+            _vm?.Caret = $"{KeyGestures.Chord} pressed, waiting for the next key";
+        }
+    }
+
+    private bool RunCommand(KeyEventArgs e)
+    {
+        if (_commands.FirstOrDefault(c => KeyGestures.Is(c.Key, e)).Value is { } command) command();
         else if (KeyGestures.Is("editor.commit", e) && _vm is { InTransaction: true }) _vm.CommitCommand.Execute(null);
         else if (KeyGestures.Is("editor.rollback", e) && _vm is { InTransaction: true }) _vm.RollbackCommand.Execute(null);
-        else if (!(key == Key.Back && mods == ModifierKeys.None && Prefs.AutoClosePairs && SqlPairs.DeletePair(Editor))) return;
+        else return false;
+        return true;
+    }
+
+    private void EndChord()
+    {
+        if (KeyGestures.Chord is null) return;
+        KeyGestures.EndChord();
+        ShowCaret();
+    }
+
+    private void ShowCaret() => _vm?.Caret = $"Ln {Editor.TextArea.Caret.Line}, Col {Editor.TextArea.Caret.Column}"
+        + (_cursors.Active ? $" ({_cursors.All.Count} cursors)" : "");
+
+    private void Edit(Func<string, IReadOnlyList<TextCursor>, EditResult?> command)
+    {
+        _completion?.Close();
+        if (command(Editor.Text, _cursors.All) is { Edits.Count: > 0 } change) _cursors.Apply(change);
+    }
+
+    private MainViewModel? Main => Window.GetWindow(this)?.DataContext as MainViewModel;
+
+    private void Zoom(int by)
+    {
+        var sizes = AppSettings.EditorFontSizes;
+        var next = Math.Clamp(Array.IndexOf(sizes, Prefs.EditorFontSize) + by, 0, sizes.Length - 1);
+        if (sizes[next] != Prefs.EditorFontSize) Main?.ChangeSettings(s => s.EditorFontSize = sizes[next]);
+    }
+
+    private void GoToBracket()
+    {
+        if (BracketHighlighter.Find(Editor.Document, Editor.CaretOffset) is not var (open, close)) return;
+        _cursors.Clear();
+        Editor.Select(Editor.CaretOffset is var at && (at == open || at == open + 1) ? close : open, 0);
+        Editor.TextArea.Caret.BringCaretToView();
+    }
+
+    private void GoToProblem(int direction)
+    {
+        var all = _problems.OrderBy(p => p.StartOffset).ToList();
+        if (all.Count == 0) return;
+        var caret = Editor.CaretOffset;
+        var next = direction > 0 ? all.Find(p => p.StartOffset > caret) ?? all[0] : all.FindLast(p => p.StartOffset < caret) ?? all[^1];
+        _cursors.Clear();
+        Editor.Select(next.StartOffset, 0);
+        Editor.TextArea.Caret.BringCaretToView();
+        var view = Editor.TextArea.TextView;
+        view.EnsureVisualLines();
+        var at = view.GetVisualPosition(Editor.TextArea.Caret.Position, VisualYPosition.LineBottom) - view.ScrollOffset;
+        ShowProblems([next], view, PlacementMode.Relative, at);
+    }
+
+    private void OpenReplace()
+    {
+        ApplicationCommands.Find.Execute(null, Editor.TextArea);
+        Replace.SetIsOpen(_search, true);
+    }
+
+    private void OnSearchPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (KeyGestures.Is("editor.replace", e)) Replace.SetIsOpen(_search, true);
+        else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && e.OriginalSource is TextBox { Name: "ReplaceBox" }) Replace.ReplaceNext(_search, Editor);
+        else if (!HandleSearchKey(e)) return;
         e.Handled = true;
+    }
+
+    private bool HandleSearchKey(KeyEventArgs e)
+    {
+        if (_search.IsClosed) return false;
+        if (KeyGestures.Is("editor.findCase", e)) _search.MatchCase = !_search.MatchCase;
+        else if (KeyGestures.Is("editor.findWord", e)) _search.WholeWords = !_search.WholeWords;
+        else if (KeyGestures.Is("editor.findRegex", e)) _search.UseRegex = !_search.UseRegex;
+        else if (KeyGestures.Is("editor.findAll", e))
+        {
+            var matches = Replace.Matches(_search, Editor);
+            if (matches.Count == 0) return true;
+            _cursors.Select([.. matches.Select(m => new TextCursor(m.Offset, m.EndOffset))]);
+            Editor.Focus();
+        }
+        else return false;
+        return true;
+    }
+
+    private void OpenGotoLine()
+    {
+        GotoLineText.Text = $"Go to line (1 to {Editor.LineCount})";
+        GotoLineBox.Text = "";
+        GotoLinePanel.Visibility = Visibility.Visible;
+        GotoLineBox.Focus();
+    }
+
+    private void OnGotoLineKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && TextCommands.ParsePosition(Editor.Text, GotoLineBox.Text) is { } offset)
+        {
+            _cursors.Clear();
+            Editor.Select(offset, 0);
+            Editor.ScrollToLine(Editor.TextArea.Caret.Line);
+        }
+        else if (e.Key != Key.Escape) return;
+        Editor.Focus();
+        e.Handled = true;
+    }
+
+    private void OnGotoLineLostFocus(object sender, KeyboardFocusChangedEventArgs e) => GotoLinePanel.Visibility = Visibility.Collapsed;
+
+    private void OnContextMenuOpened(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in ((ContextMenu)sender).Items.OfType<MenuItem>())
+            if (item.Tag is string id) item.InputGestureText = KeyGestures.Text(id);
     }
 
     private void Save(bool saveAs)
@@ -228,6 +403,7 @@ public partial class QueryTabView : UserControl
         var text = doc.GetText(start, length);
         var formatted = SqlFormatter.Format(text, new SqlFormatOptions(Prefs.CommaPosition == "Leading", Prefs.AlignClauses));
         if (formatted.Length == 0 || formatted == text) return;
+        _cursors.Clear();
         doc.Replace(start, length, formatted);
         if (selected) Editor.Select(start, formatted.Length);
     }
@@ -249,6 +425,11 @@ public partial class QueryTabView : UserControl
 
     private void ToggleComment()
     {
+        if (_cursors.Active)
+        {
+            Edit((t, c) => TextCommands.Comment(t, c, CommentMode.Toggle));
+            return;
+        }
         var doc = Editor.Document;
         var (first, last) = SelectedLines();
         var code = Enumerable.Range(first.LineNumber, last.LineNumber - first.LineNumber + 1)
@@ -287,32 +468,6 @@ public partial class QueryTabView : UserControl
         var column = Editor.CaretOffset - line.Offset;
         doc.Insert(line.EndOffset, NewLine(line) + doc.GetText(line));
         Editor.CaretOffset = line.NextLine!.Offset + column;
-    }
-
-    private void MoveLines(int direction)
-    {
-        var doc = Editor.Document;
-        var (first, last) = SelectedLines();
-        var other = direction < 0 ? first.PreviousLine : last.NextLine;
-        if (other is null) return;
-        var block = doc.GetText(first.Offset, last.EndOffset - first.Offset);
-        var otherText = doc.GetText(other);
-        var (caret, selStart, selLength) = (Editor.CaretOffset, Editor.SelectionStart, Editor.SelectionLength);
-        int delta;
-        if (direction < 0)
-        {
-            var newLine = NewLine(other);
-            doc.Replace(other.Offset, last.EndOffset - other.Offset, block + newLine + otherText);
-            delta = -(otherText.Length + newLine.Length);
-        }
-        else
-        {
-            var newLine = NewLine(last);
-            doc.Replace(first.Offset, other.EndOffset - first.Offset, otherText + newLine + block);
-            delta = otherText.Length + newLine.Length;
-        }
-        if (selLength > 0) Editor.Select(selStart + delta, selLength);
-        else Editor.CaretOffset = caret + delta;
     }
 
     private string NewLine(DocumentLine line)
@@ -508,14 +663,26 @@ public partial class QueryTabView : UserControl
         if (Editor.GetPositionFromPoint(e.GetPosition(Editor)) is not { } position) return;
         var hits = _problems.FindSegmentsContaining(Editor.Document.GetOffset(position.Location));
         if (hits.Count == 0) return;
-        _problemTip ??= new ToolTip { PlacementTarget = Editor, Placement = PlacementMode.Mouse, MaxWidth = 560 };
+        ShowProblems(hits, Editor, PlacementMode.Mouse, default);
+        e.Handled = true;
+    }
+
+    private void ShowProblems(IEnumerable<Problem> hits, UIElement target, PlacementMode placement, Point at)
+    {
+        _problemTip ??= new ToolTip { MaxWidth = 560 };
+        (_problemTip.PlacementTarget, _problemTip.Placement, _problemTip.HorizontalOffset, _problemTip.VerticalOffset) = (target, placement, at.X, at.Y);
         _problemTip.Content = new TextBlock { Text = string.Join("\n", hits.Select(h => h.Message).Distinct()), TextWrapping = TextWrapping.Wrap };
         _problemTip.IsOpen = true;
-        e.Handled = true;
     }
 
     private void OnTextEntering(object? sender, TextCompositionEventArgs e)
     {
+        if (e.Text.Length > 0 && _cursors.Type(e.Text))
+        {
+            _completion?.Close();
+            e.Handled = true;
+            return;
+        }
         if (Prefs.AutoClosePairs && SqlPairs.StepOver(Editor, e.Text))
         {
             _completion?.Close();
@@ -727,6 +894,7 @@ public partial class QueryTabView : UserControl
     private void ApplyPrefs()
     {
         var s = Prefs;
+        RunKeys.Text = KeyGestures.Text("editor.run").Replace("Enter", "⏎", StringComparison.Ordinal).Replace('+', ' ');
         Editor.ShowLineNumbers = s.LineNumbers;
         Editor.WordWrap = s.WordWrap;
         Editor.Options.ShowSpaces = Editor.Options.ShowTabs = s.ShowWhitespace;

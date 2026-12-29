@@ -524,6 +524,11 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
+                                    <ComboBox ItemsSource="{x:Static vm:SettingsViewModel.KeymapPresets}" SelectedItem="{Binding KeymapPreset}"
+                                              AutomationProperties.Name="Keyboard shortcuts" />
+                                    <TextBlock Text="Keyboard shortcuts" />
+                                </DockPanel>
+                                <DockPanel Style="{StaticResource Row}">
                                     <ComboBox ItemsSource="{x:Static vm:SettingsViewModel.TabSizes}" SelectedItem="{Binding S.TabSize}" AutomationProperties.Name="Tab size" />
                                     <TextBlock Text="Tab size" />
                                 </DockPanel>

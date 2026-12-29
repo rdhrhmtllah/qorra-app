@@ -56,7 +56,7 @@ internal static class WindowsPlatform
     private static void Apply(AppSettings s)
     {
         if (ThemeManager.Mode != s.Theme) ThemeManager.Mode = s.Theme;
-        KeyGestures.Apply(s.Shortcuts);
+        KeyGestures.Apply(s.KeymapPreset, s.Shortcuts);
         if (Application.Current is not { } app) return;
         void Set(string key, object value)
         {
