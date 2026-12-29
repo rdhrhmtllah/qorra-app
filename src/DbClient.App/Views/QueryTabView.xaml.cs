@@ -391,7 +391,7 @@ public partial class QueryTabView : UserControl
     private void Save(bool saveAs)
     {
         if (Prefs.FormatOnSave) Format(whole: true);
-        _vm?.Save(saveAs);
+        if (_vm is { } tab && Main is { } main) _ = main.SaveQueryAsync(tab, saveAs);
     }
 
     private void Format(bool whole = false)
@@ -521,12 +521,21 @@ public partial class QueryTabView : UserControl
     {
         if (sender != _vm || _vm is null) return;
         if (e.PropertyName == nameof(QueryTabViewModel.ResultsHidden)) ApplyResultsHidden(animate: true);
+        if (e.PropertyName == nameof(QueryTabViewModel.Text) && _vm.Text != Editor.Text) ReplaceText(_vm.Text);
         if (e.PropertyName != nameof(QueryTabViewModel.RunProblem)) return;
         ClearProblems(p => p.FromRun);
         if (_vm.RunProblem is not { } problem || _run.Sql != _vm.LastSql) return;
         var doc = Editor.Document;
         if (_run.Start + _run.Sql.Length > doc.TextLength || doc.GetText(_run.Start, _run.Sql.Length) != _run.Sql) return;
         Add(_run.Start, problem, fromRun: true, fromServer: true);
+    }
+
+    private void ReplaceText(string text)
+    {
+        var caret = Editor.CaretOffset;
+        _cursors.Clear();
+        Editor.Document.Replace(0, Editor.Document.TextLength, text);
+        Editor.CaretOffset = Math.Min(caret, Editor.Document.TextLength);
     }
 
     private GridLength _resultsHeight = new(3, GridUnitType.Star);

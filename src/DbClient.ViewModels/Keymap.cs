@@ -16,7 +16,7 @@ public static class Keymap
         new("app.closeConnection", "Close connection", "Global", "Ctrl+Shift+W"),
         new("app.toggleSidebar", "Toggle sidebar", "Global", "Ctrl+B"),
         new("app.explorer", "Show explorer", "Global", "Ctrl+Shift+E"),
-        new("app.editor", "Show SQL editor", "Global", "Ctrl+Shift+Q"),
+        new("app.editor", "Show or hide queries", "Global", "Ctrl+Shift+Q"),
         new("app.history", "Show query history", "Global", "Ctrl+Shift+H"),
         new("tab.newQuery", "New query", "Tabs", "Ctrl+T"),
         new("tab.close", "Close tab", "Tabs", "Ctrl+W"),

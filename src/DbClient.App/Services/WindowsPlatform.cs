@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using DbClient.App.Themes;
 using DbClient.Core.Services;
 using DbClient.ViewModels;
+using Microsoft.VisualBasic.FileIO;
 
 namespace DbClient.App.Services;
 
@@ -36,6 +38,12 @@ internal static class WindowsPlatform
             return c.A == 0xFF ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
         };
         Platform.OpenFolder = path => Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        Platform.HasRecycleBin = path => Path.GetPathRoot(Path.GetFullPath(path)) is { Length: 3 } root && new DriveInfo(root).DriveType == DriveType.Fixed;
+        Platform.Recycle = path =>
+        {
+            if (Directory.Exists(path)) FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+            else FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+        };
         Platform.OpenUrl = url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         Platform.RunInstaller = RunInstaller;
         Platform.ApplySettings = Apply;

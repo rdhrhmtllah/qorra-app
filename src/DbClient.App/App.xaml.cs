@@ -127,13 +127,13 @@ public partial class App : Application
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
 
-        MainViewModel OpenWindow(Guid? connectTo, bool newQuery = false)
+        MainViewModel OpenWindow(Guid? connectTo, Func<MainViewModel, Task>? then = null)
         {
             var vm = new MainViewModel(drivers, connections, connectionStore, credentials, settingsStore, settings, workspaces, history)
             {
                 OpenedForConnection = connectTo is not null,
             };
-            vm.OpenInNewWindow = (p, query) => OpenWindow(p?.Id, query);
+            vm.OpenInNewWindow = (p, next) => OpenWindow(p?.Id, next);
             vm.FindOtherWindow = id => OpenViewModels().FirstOrDefault(o => o != vm && o.ActiveConnection?.Id == id);
             vm.PropertyChanged += (_, e) =>
             {
@@ -146,7 +146,7 @@ public partial class App : Application
             };
             window.Show();
             if (connectTo is { } id && connections.FirstOrDefault(p => p.Id == id) is { } profile)
-                _ = vm.OpenConnectionAsync(profile, newQuery);
+                _ = vm.OpenConnectionAsync(profile, then);
             return vm;
         }
     }

@@ -332,7 +332,13 @@ public sealed partial class SettingsViewModel : SheetViewModel
     [RelayCommand]
     private void Reset()
     {
-        _settings.CopyFrom(new AppSettings());
+        _settings.CopyFrom(new AppSettings
+        {
+            QueryFolder = _settings.QueryFolder,
+            QueryLinks = _settings.QueryLinks,
+            QueriesOpen = _settings.QueriesOpen,
+            QueriesWidth = _settings.QueriesWidth,
+        });
         (Theme, EditorFontSize, PageSize) = (_settings.Theme, _settings.EditorFontSize, _settings.PageSize);
         Schemes = BuildSchemes();
         EditorTheme = EditorThemeSlot;

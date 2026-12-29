@@ -76,6 +76,19 @@ public sealed partial class QueryTabViewModel : ResultTabViewModel
         OnPropertyChanged(nameof(Title));
     }
 
+    public string? FileHash { get; set; }
+
+    public DateTime FileModified { get; private set; }
+
+    public void MarkLoaded(string path, QueryText file)
+    {
+        Text = file.Text;
+        (FileHash, FileModified) = (file.Hash, file.Modified);
+        MarkSaved(path);
+    }
+
+    public void MarkSeen(DateTime modified) => FileModified = modified;
+
     public void MarkDirty()
     {
         _savedText = null;
@@ -90,7 +103,8 @@ public sealed partial class QueryTabViewModel : ResultTabViewModel
         if (path is null) return false;
         try
         {
-            File.WriteAllText(path, Text);
+            var file = QueryFolder.Write(path, Text);
+            (FileHash, FileModified) = (file.Hash, file.Modified);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

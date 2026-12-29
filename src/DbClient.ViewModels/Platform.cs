@@ -24,6 +24,10 @@ public static class Platform
 
     public static Action<string> OpenFolder { get; set; } = _ => { };
 
+    public static Func<string, bool> HasRecycleBin { get; set; } = _ => false;
+
+    public static Action<string> Recycle { get; set; } = _ => throw new PlatformNotSupportedException();
+
     public static Action<string> OpenUrl { get; set; } = _ => { };
 
     public static Func<string, bool> RunInstaller { get; set; } = _ => false;

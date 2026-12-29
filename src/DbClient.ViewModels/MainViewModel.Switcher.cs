@@ -51,10 +51,10 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    private Task SwitchConnectionAsync(ConnectionProfile? profile) => SwitchAsync(profile, newQuery: false);
+    private Task SwitchConnectionAsync(ConnectionProfile? profile) => SwitchAsync(profile);
 
     [RelayCommand]
-    private Task QueryConnectionAsync(ConnectionProfile? profile) => SwitchAsync(profile, newQuery: true);
+    private Task QueryConnectionAsync(ConnectionProfile? profile) => SwitchAsync(profile, vm => vm.NewQueryCommand.ExecuteAsync(null));
 
     [RelayCommand]
     private void OpenConnectionWindow(ConnectionProfile? profile)
@@ -63,10 +63,10 @@ public partial class MainViewModel
         CloseSwitcher();
         if (target.Id == ActiveConnection?.Id) return;
         if (FindOtherWindow?.Invoke(target.Id) is { } other) other.BringToFront?.Invoke();
-        else OpenInNewWindow?.Invoke(target, false);
+        else OpenInNewWindow?.Invoke(target, null);
     }
 
-    private async Task SwitchAsync(ConnectionProfile? profile, bool newQuery)
+    private async Task SwitchAsync(ConnectionProfile? profile, Func<MainViewModel, Task>? then = null)
     {
         if ((profile ?? SwitcherSelected) is not { } target) return;
         CloseSwitcher();
@@ -79,33 +79,33 @@ public partial class MainViewModel
         }
         if (target.Id == ActiveConnection?.Id)
         {
-            if (newQuery) await NewQueryCommand.ExecuteAsync(null);
+            if (then is not null) await then(this);
             return;
         }
         if (FindOtherWindow?.Invoke(target.Id) is { } other)
         {
             other.BringToFront?.Invoke();
-            if (newQuery) await other.NewQueryCommand.ExecuteAsync(null);
+            if (then is not null) await then(other);
             return;
         }
         if (_settings.NewWindowPerConnection && OpenInNewWindow is { } openInNewWindow)
         {
-            openInNewWindow(target, newQuery);
+            openInNewWindow(target, then);
             return;
         }
         if (!ConnectCommand.CanExecute(target)) return;
         _switchingTo = target;
-        await OpenConnectionAsync(target, newQuery);
+        await OpenConnectionAsync(target, then);
     }
 
-    public async Task OpenConnectionAsync(ConnectionProfile profile, bool newQuery)
+    public async Task OpenConnectionAsync(ConnectionProfile profile, Func<MainViewModel, Task>? then = null)
     {
         await ConnectCommand.ExecuteAsync(profile);
-        if (!newQuery || ActiveConnection?.Id != profile.Id) return;
+        if (then is null || ActiveConnection?.Id != profile.Id) return;
         var session = _session;
         await Task.WhenAny(_tabsRestored);
         await ExplorerReadyAsync();
-        if (_session == session) await NewQueryCommand.ExecuteAsync(null);
+        if (_session == session) await then(this);
     }
 
     private async Task ExplorerReadyAsync()

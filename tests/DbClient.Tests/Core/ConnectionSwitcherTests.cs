@@ -1,19 +1,19 @@
-using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using DbClient.Core;
 using DbClient.Core.Models;
 using DbClient.Core.Services;
 using DbClient.Drivers.Sqlite;
 using DbClient.ViewModels;
-using Microsoft.Data.Sqlite;
 
 namespace DbClient.Tests.Core;
 
-public sealed class ConnectionSwitcherTests
+public sealed class ConnectionSwitcherTests : MainViewModelTests
 {
-    private readonly string _dir = Directory.CreateTempSubdirectory("dbclient-switcher-").FullName;
-    private readonly GatedDriver _driver = new();
-    private readonly AppSettings _settings = new();
+    private readonly GatedDriver _driver;
+
+    public ConnectionSwitcherTests() : this(new GatedDriver()) { }
+
+    private ConnectionSwitcherTests(GatedDriver driver) : base(driver) => _driver = driver;
 
     [Fact]
     public Task Switch_KeepsTheWindow_AndRestoresTabsOnReturn() => OnUiThread(async () =>
@@ -49,7 +49,7 @@ public sealed class ConnectionSwitcherTests
         await vm.QueryConnectionCommand.ExecuteAsync(a);
         Assert.Equal(["select 1", ""], vm.Tabs.Cast<QueryTabViewModel>().Select(t => t.Text));
         Assert.Same(vm.Tabs[1], vm.SelectedTab);
-        Assert.True(vm.IsEditorPanel);
+        Assert.True(vm.ShowExplorer);
         Close(vm);
     });
 
@@ -148,7 +148,7 @@ public sealed class ConnectionSwitcherTests
         var (vm, _, b) = await StartAsync();
         await vm.NewQueryCommand.ExecuteAsync(null);
         ((QueryTabViewModel)vm.SelectedTab!).Text = "select 1";
-        _settings.RestoreTabs = false;
+        Settings.RestoreTabs = false;
 
         var switching = vm.SwitchConnectionCommand.ExecuteAsync(b);
         Assert.Contains("Query 1 has changes", Assert.IsType<ConfirmViewModel>(vm.Sheet).Message);
@@ -162,7 +162,7 @@ public sealed class ConnectionSwitcherTests
     {
         var (vm, a, b) = await StartAsync();
         var other = Create(vm.Connections);
-        await other.OpenConnectionAsync(b, newQuery: false);
+        await other.OpenConnectionAsync(b);
         var shown = 0;
         other.BringToFront = () => shown++;
         vm.FindOtherWindow = id => id == b.Id ? other : null;
@@ -179,9 +179,9 @@ public sealed class ConnectionSwitcherTests
     public Task NewWindowSetting_IsKept() => OnUiThread(async () =>
     {
         var (vm, a, b) = await StartAsync();
-        _settings.NewWindowPerConnection = true;
+        Settings.NewWindowPerConnection = true;
         var opened = new List<(Guid?, bool)>();
-        vm.OpenInNewWindow = (p, query) => opened.Add((p?.Id, query));
+        vm.OpenInNewWindow = (p, query) => opened.Add((p?.Id, query is not null));
 
         await vm.QueryConnectionCommand.ExecuteAsync(b);
         vm.OpenConnectionWindowCommand.Execute(b);
@@ -216,26 +216,10 @@ public sealed class ConnectionSwitcherTests
     {
         var (a, b) = (Profile("a", null), Profile("b", null));
         var vm = Create([a, b]);
-        await vm.OpenConnectionAsync(a, newQuery: false);
+        await vm.OpenConnectionAsync(a);
         Assert.Equal(a.Id, vm.ActiveConnection?.Id);
         await Until(() => !vm.IsExplorerLoading);
         return (vm, a, b);
-    }
-
-    private MainViewModel Create(ObservableCollection<ConnectionProfile> connections) =>
-        new([_driver], connections, new ConnectionStore(Path.Combine(_dir, "connections.json")),
-            new CredentialStore(Path.Combine(_dir, "credentials.json"), () => new byte[32]), new SettingsStore(Path.Combine(_dir, "settings.json")),
-            _settings, new WorkspaceStore(Path.Combine(_dir, "workspaces")), new HistoryStore(Path.Combine(_dir, "history")));
-
-    private ConnectionProfile Profile(string name, string? color)
-    {
-        var path = Path.Combine(_dir, name + ".db");
-        using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ConnectionString);
-        conn.Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t (name) VALUES ('x');";
-        cmd.ExecuteNonQuery();
-        return new ConnectionProfile { Name = name, Kind = DatabaseKind.Sqlite, Database = path, Color = color };
     }
 
     private static async Task EditRowAsync(MainViewModel vm)
@@ -244,79 +228,6 @@ public sealed class ConnectionSwitcherTests
         await Until(() => vm.SelectedTab is TableTabViewModel { Rows.Count: 1 });
         ((TableTabViewModel)vm.SelectedTab!).Rows[0].Set(1, "edited");
         Assert.True(vm.SelectedTab.HasChanges);
-    }
-
-    private static void Close(MainViewModel vm)
-    {
-        vm.Detach();
-        vm.SaveWorkspace(wait: true);
-    }
-
-    private static async Task Until(Func<bool> condition)
-    {
-        for (var i = 0; i < 500 && !condition(); i++) await Task.Delay(10, TestContext.Current.CancellationToken);
-        Assert.True(condition());
-    }
-
-    private async Task RunAndCleanUpAsync(Func<Task> test)
-    {
-        try { await test(); }
-        catch
-        {
-            try { Directory.Delete(_dir, recursive: true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            throw;
-        }
-        await Until(DeleteDirectory);
-    }
-
-    // Fails while a connection is still open, so every test also checks that switching closes the old one.
-    private bool DeleteDirectory()
-    {
-        try
-        {
-            if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
-    private Task OnUiThread(Func<Task> test)
-    {
-        var done = new TaskCompletionSource();
-        var thread = new Thread(() =>
-        {
-            var context = new QueueContext();
-            SynchronizationContext.SetSynchronizationContext(context);
-            var task = RunAndCleanUpAsync(test);
-            task.ContinueWith(_ => context.Complete(), TaskScheduler.Default);
-            context.Run();
-            if (task.Exception is { } error) done.SetException(error.InnerExceptions);
-            else done.SetResult();
-        }) { IsBackground = true };
-        thread.Start();
-        return done.Task;
-    }
-
-    private sealed class QueueContext : SynchronizationContext
-    {
-        private readonly BlockingCollection<(SendOrPostCallback, object?)> _queue = [];
-
-        public override void Post(SendOrPostCallback d, object? state)
-        {
-            try { _queue.Add((d, state)); }
-            catch (InvalidOperationException) { }
-        }
-
-        public void Complete() => _queue.CompleteAdding();
-
-        public void Run()
-        {
-            foreach (var (callback, state) in _queue.GetConsumingEnumerable()) callback(state);
-        }
     }
 
     private sealed class GatedDriver : IDatabaseDriver

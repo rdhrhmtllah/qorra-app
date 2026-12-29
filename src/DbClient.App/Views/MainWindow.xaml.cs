@@ -43,6 +43,18 @@ public partial class MainWindow : Window
         vm.RevealNode = RevealNode;
         vm.PickSqliteFile = PickSqliteFile;
         vm.PickSaveFile = PickSaveFile;
+        vm.PickQueryFolder = current =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a folder for queries" };
+            if (System.IO.Directory.Exists(current)) dialog.InitialDirectory = current;
+            return dialog.ShowDialog(this) == true ? dialog.FolderName : null;
+        };
+        Queries.FocusEditor = () =>
+            Dispatcher.BeginInvoke(() => TabContent.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)), DispatcherPriority.Loaded);
+        Activated += (_, _) => _ = vm.CheckOpenFilesAsync();
+        SizeChanged += (_, _) => FitQueries();
+        Sidebar.SizeChanged += (_, _) => FitQueries();
+        ApplyQueries(vm.IsQueriesOpen, animate: false);
         vm.PickOpenFile = (title, filter) =>
         {
             var dialog = new Microsoft.Win32.OpenFileDialog { Title = title, Filter = filter };
@@ -73,7 +85,7 @@ public partial class MainWindow : Window
             : KeyGestures.Is("app.toggleSidebar", e) ? _vm.ToggleSidebarCommand
             : _vm.ActiveConnection is null ? null
             : KeyGestures.Is("app.explorer", e) ? _vm.ShowExplorerPanelCommand
-            : KeyGestures.Is("app.editor", e) ? _vm.ShowEditorPanelCommand
+            : KeyGestures.Is("app.editor", e) ? _vm.ToggleQueriesCommand
             : KeyGestures.Is("app.history", e) ? _vm.ShowHistoryPanelCommand
             : null;
         if (command?.CanExecute(null) != true) return;
@@ -142,6 +154,9 @@ public partial class MainWindow : Window
             case nameof(MainViewModel.IsSidebarOpen):
                 ApplySidebar(_vm.IsSidebarOpen);
                 break;
+            case nameof(MainViewModel.IsQueriesOpen):
+                ApplyQueries(_vm.IsQueriesOpen, animate: true);
+                break;
         }
     }
 
@@ -170,6 +185,27 @@ public partial class MainWindow : Window
         }
         Slide(MainPane, shift, 0, 220);
     }
+
+    private void ApplyQueries(bool open, bool animate)
+    {
+        if (!open && Queries.IsKeyboardFocusWithin) ContentHost.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        QueriesColumn.MinWidth = open ? 200 : 0;
+        QueriesColumn.Width = new GridLength(open ? _vm.QueriesWidth : 0);
+        Queries.Visibility = QueriesSplitter.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        FitQueries();
+        if (!open || !animate) return;
+        Queries.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)));
+        Slide(Queries, 24, 0, 220);
+    }
+
+    private void FitQueries()
+    {
+        if (!_vm.IsQueriesOpen || ActualWidth == 0) return;
+        var room = ActualWidth - Root.Margin.Left - Root.Margin.Right - (Sidebar.IsVisible ? SidebarColumn.ActualWidth : 0) - 340;
+        QueriesColumn.Width = new GridLength(Math.Clamp(_vm.QueriesWidth, 200, Math.Max(200, room)));
+    }
+
+    private void OnQueriesResized(object sender, DragCompletedEventArgs e) => _vm.QueriesWidth = QueriesColumn.ActualWidth;
 
     private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
 

@@ -561,7 +561,7 @@
                     <MenuItem Header="_View" Style="{StaticResource MenuBarItem}"
                               IsEnabled="{Binding ActiveConnection, Converter={x:Static app:Converters.NullToBool}}">
                         <MenuItem Header="Explorer" Command="{Binding ShowExplorerPanelCommand}" Tag="app.explorer" IsChecked="{Binding ShowExplorer, Mode=OneWay}" />
-                        <MenuItem Header="SQL editor" Command="{Binding ShowEditorPanelCommand}" Tag="app.editor" IsChecked="{Binding IsEditorPanel, Mode=OneWay}" />
+                        <MenuItem Header="Queries" Command="{Binding ToggleQueriesCommand}" Tag="app.editor" IsChecked="{Binding IsQueriesOpen, Mode=OneWay}" />
                         <MenuItem Header="Query history" Command="{Binding ShowHistoryPanelCommand}" Tag="app.history" IsChecked="{Binding IsHistoryPanel, Mode=OneWay}" />
                         <Separator />
                         <MenuItem Header="Toggle sidebar" Command="{Binding ToggleSidebarCommand}" Tag="app.toggleSidebar" Icon="&#xE12A;" />
@@ -599,7 +599,8 @@
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="SidebarColumn" Width="264" MinWidth="200" MaxWidth="480" />
-            <ColumnDefinition MinWidth="400" />
+            <ColumnDefinition MinWidth="340" />
+            <ColumnDefinition x:Name="QueriesColumn" Width="0" MaxWidth="480" />
         </Grid.ColumnDefinitions>
 
         <Grid x:Name="Sidebar" Grid.RowSpan="2">
@@ -671,12 +672,7 @@
                    Visibility="{Binding ShowExplorer, Converter={x:Static app:Converters.TrueToCollapsed}}">
             <TextBlock.Style>
                 <Style TargetType="TextBlock" BasedOn="{StaticResource SectionLabel}">
-                    <Setter Property="Text" Value="SAVED QUERIES" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsHistoryPanel}" Value="True">
-                            <Setter Property="Text" Value="HISTORY" />
-                        </DataTrigger>
-                    </Style.Triggers>
+                    <Setter Property="Text" Value="HISTORY" />
                 </Style>
             </TextBlock.Style>
         </TextBlock>
@@ -726,10 +722,6 @@
                             ToolTip="Explorer" themes:Shortcut.Action="app.explorer" AutomationProperties.Name="Explorer">
                         <Path Style="{StaticResource Ico}" Data="{StaticResource Ico.Database}" Width="15" Height="15" Stretch="Uniform" StrokeThickness="1.4"
                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                    </Button>
-                    <Button Style="{StaticResource PanelSwitch}" Tag="{Binding IsEditorPanel}" Command="{Binding ShowEditorPanelCommand}"
-                            ToolTip="SQL editor" themes:Shortcut.Action="app.editor" AutomationProperties.Name="SQL editor">
-                        <TextBlock Text="&#xE093;" Style="{DynamicResource Text.Icon}" FontSize="14" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                     </Button>
                     <Button Style="{StaticResource PanelSwitch}" Tag="{Binding IsHistoryPanel}" Command="{Binding ShowHistoryPanelCommand}"
                             ToolTip="Query history" themes:Shortcut.Action="app.history" AutomationProperties.Name="History">
@@ -802,10 +794,6 @@
                     </TreeView>
                 </DockPanel>
 
-                <StackPanel themes:Fade.OnShow="True" Visibility="{Binding IsEditorPanel, Converter={x:Static app:Converters.BoolToVisibility}}" VerticalAlignment="Top" Margin="24,32,24,0">
-                    <TextBlock Text="No saved queries" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                </StackPanel>
-
                 <DockPanel themes:Fade.OnShow="True" Visibility="{Binding IsHistoryPanel, Converter={x:Static app:Converters.BoolToVisibility}}">
                     <DockPanel DockPanel.Dock="Top" Margin="12,12,8,8">
                         <Button DockPanel.Dock="Right" Style="{DynamicResource Button.Icon}" Width="28" Height="28" Margin="4,0,0,0"
@@ -873,7 +861,26 @@
                 <TextBlock Text="&#xE12A;" Style="{DynamicResource Text.Icon}" FontSize="13" />
             </Button>
 
-            <Grid HorizontalAlignment="Left" Margin="0,0,146,0">
+            <Button x:Name="QueriesButton" DockPanel.Dock="Right" Width="30" Height="30" WindowChrome.IsHitTestVisibleInChrome="True"
+                    Command="{Binding ToggleQueriesCommand}" ToolTip="Queries" themes:Shortcut.Action="app.editor" AutomationProperties.Name="Queries">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource Button.Icon}">
+                        <Setter Property="Margin" Value="4,4,146,0" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsQueriesOpen}" Value="True">
+                                <Setter Property="Margin" Value="4,4,10,0" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <TextBlock Text="&#xE12A;" Style="{DynamicResource Text.Icon}" FontSize="13" RenderTransformOrigin="0.5,0.5">
+                    <TextBlock.RenderTransform>
+                        <ScaleTransform ScaleX="-1" />
+                    </TextBlock.RenderTransform>
+                </TextBlock>
+            </Button>
+
+            <Grid HorizontalAlignment="Left">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -930,7 +937,11 @@
         </Grid>
         </Grid>
 
-        <Border Grid.Row="2" Grid.ColumnSpan="2"
+        <views:QueriesView x:Name="Queries" Grid.Column="2" Grid.RowSpan="2" Visibility="Collapsed" />
+        <GridSplitter x:Name="QueriesSplitter" Grid.Column="2" Grid.Row="1" Width="6" Margin="-3,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                      Background="Transparent" Focusable="False" Panel.ZIndex="1" Visibility="Collapsed" DragCompleted="OnQueriesResized" />
+
+        <Border Grid.Row="2" Grid.ColumnSpan="3"
                 TextElement.FontSize="12" TextElement.Foreground="{DynamicResource Brush.Text.Secondary}">
             <DockPanel Margin="8,0,14,0">
                 <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center">

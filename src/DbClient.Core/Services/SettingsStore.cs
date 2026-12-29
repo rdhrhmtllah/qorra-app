@@ -133,6 +133,11 @@ public sealed class AppSettings
     public Dictionary<string, string> Shortcuts { get; set; } = [];
     public string KeymapPreset { get; set; } = "Qorra";
 
+    public string? QueryFolder { get; set; }
+    public Dictionary<string, Guid> QueryLinks { get; set; } = [];
+    public bool QueriesOpen { get; set; }
+    public double QueriesWidth { get; set; } = 280;
+
     public void CopyFrom(AppSettings source)
     {
         foreach (var p in CoreJsonContext.Default.AppSettings.Properties) p.Set!(this, p.Get!(source));
@@ -180,6 +185,8 @@ public sealed class AppSettings
         ExportFolder ??= "";
         LastSession ??= [];
         Shortcuts ??= [];
+        QueryLinks ??= [];
+        if (!(QueriesWidth is >= 200 and <= 480)) QueriesWidth = d.QueriesWidth;
         if (string.IsNullOrWhiteSpace(KeymapPreset)) KeymapPreset = d.KeymapPreset;
     }
 }

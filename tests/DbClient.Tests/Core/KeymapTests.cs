@@ -3,6 +3,7 @@ using DbClient.ViewModels;
 
 namespace DbClient.Tests.Core;
 
+[Collection("Main view model")]
 public sealed class KeymapTests
 {
     private static readonly string[] ModifierOrder = ["Ctrl", "Shift", "Alt", "Win"];

@@ -8,7 +8,7 @@ using DbClient.Core.Services;
 
 namespace DbClient.ViewModels;
 
-public enum SidebarPanel { Explorer, Editor, History }
+public enum SidebarPanel { Explorer, History }
 
 public sealed partial class MainViewModel : ObservableObject
 {
@@ -31,12 +31,12 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Dictionary<DatabaseConnection, SchemaCatalog> _catalogs = [];
     private int _queryCount;
 
-    public Action<ConnectionProfile?, bool>? OpenInNewWindow { get; set; }
+    public Action<ConnectionProfile?, Func<MainViewModel, Task>?>? OpenInNewWindow { get; set; }
     public Func<Guid, MainViewModel?>? FindOtherWindow { get; set; }
     public Action? BringToFront { get; set; }
 
     [RelayCommand]
-    private void NewWindow() => OpenInNewWindow?.Invoke(null, false);
+    private void NewWindow() => OpenInNewWindow?.Invoke(null, null);
 
     public void Detach()
     {
@@ -46,6 +46,7 @@ public sealed partial class MainViewModel : ObservableObject
         ConnectCancelCommand.Execute(null);
         CloseSession();
         _saveTimer.Stop();
+        DetachQueries();
         Connections.CollectionChanged -= OnConnectionsChanged;
     }
 
@@ -76,6 +77,7 @@ public sealed partial class MainViewModel : ObservableObject
         SearchText = "";
         UpdateGroups();
         UpdateRecent();
+        InitQueries();
     }
 
     private void OnConnectionsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -86,6 +88,7 @@ public sealed partial class MainViewModel : ObservableObject
         UpdateGroups();
         UpdateRecent();
         if (IsSwitcherOpen) FilterSwitcher();
+        UpdateQueryLinks();
     }
 
     [ObservableProperty]
@@ -207,18 +210,18 @@ public sealed partial class MainViewModel : ObservableObject
     public partial string? ExplorerError { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowExplorer), nameof(IsEditorPanel), nameof(IsHistoryPanel))]
+    [NotifyPropertyChangedFor(nameof(ShowExplorer), nameof(IsHistoryPanel))]
     public partial SidebarPanel Panel { get; set; }
 
     partial void OnPanelChanged(SidebarPanel value) => ScheduleSave();
 
     public bool ShowExplorer => ActiveConnection is not null && Panel == SidebarPanel.Explorer;
-    public bool IsEditorPanel => Panel == SidebarPanel.Editor;
     public bool IsHistoryPanel => Panel == SidebarPanel.History;
 
     partial void OnSelectedTabChanged(ResultTabViewModel? value)
     {
-        if (value is not null && !_swappingTabs) Panel = value is QueryTabViewModel ? SidebarPanel.Editor : SidebarPanel.Explorer;
+        if (value is TableTabViewModel && !_swappingTabs) Panel = SidebarPanel.Explorer;
+        SelectQueryOf(value);
         ScheduleSave();
         if (value is TableTabViewModel { Columns: null, Error: null, LoadMoreCommand.IsRunning: false } table && table.LoadMoreCommand.CanExecute(null))
             table.LoadMoreCommand.Execute(null);
@@ -238,18 +241,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     [RelayCommand]
     private void ShowExplorerPanel() => ShowPanel(SidebarPanel.Explorer);
-
-    [RelayCommand]
-    private void ShowEditorPanel()
-    {
-        IsSidebarOpen = true;
-        if (Tabs.OfType<QueryTabViewModel>().LastOrDefault() is { } tab)
-        {
-            SelectedTab = tab;
-            Panel = SidebarPanel.Editor;
-        }
-        else NewQueryCommand.Execute(null);
-    }
 
     [RelayCommand]
     private void ShowHistoryPanel() => ShowPanel(SidebarPanel.History);
@@ -307,6 +298,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(TagTint));
         OnPropertyChanged(nameof(CommitMode));
         _saveTimer.Interval = TimeSpan.FromSeconds(_settings.Autosave == "5s" ? 5 : 1);
+        OnQuerySettingsChanged();
     }
 
     public string CommitMode => _settings.ManualCommit ? "Manual commit" : "Auto-commit";
@@ -394,7 +386,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (OpenInNewWindow is not null && !switching && ActiveConnection?.Id != profile.Id
             && (_session is not null || _settings.NewWindowPerConnection && !OpenedForConnection))
         {
-            OpenInNewWindow(profile, false);
+            OpenInNewWindow(profile, null);
             return;
         }
         var accepted = switching ? LostOnSwitch() : [];
@@ -441,6 +433,7 @@ public sealed partial class MainViewModel : ObservableObject
             _tabsRestored = state is not null && _settings.RestoreTabs ? RestoreTabsAsync(state) : Task.CompletedTask;
             Touch();
             LoadHistory();
+            LoadQueries();
             SetStatus("Connected");
         }
         catch (Exception) when (ct.IsCancellationRequested)
@@ -1063,8 +1056,7 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task NewQueryAsync()
     {
         if (_session is null) return;
-        var database = CurrentDatabase ?? _session.Database;
-        if (SchemasAreDatabases && !string.IsNullOrEmpty(CurrentSchema)) database = CurrentSchema;
+        var database = QueryDatabase();
         try { OpenQuery(await SessionFor(database), ""); }
         catch (Exception ex)
         {
@@ -1072,6 +1064,9 @@ public sealed partial class MainViewModel : ObservableObject
             Notify($"Couldn't open {database}", ex.Message, ToastKind.Error);
         }
     }
+
+    private string QueryDatabase() =>
+        SchemasAreDatabases && !string.IsNullOrEmpty(CurrentSchema) ? CurrentSchema : CurrentDatabase ?? _session!.Database;
 
     private QueryTabViewModel? OpenQuery(DatabaseConnection session, string text, bool select = true)
     {
@@ -1240,7 +1235,7 @@ public sealed partial class MainViewModel : ObservableObject
                     { Database = Db(table.Session), Schema = table.Schema, Table = table.Table, IsView = table.IsView,
                       Where = table.AppliedWhere, OrderBy = table.AppliedOrderBy, Selected = selected.Contains(t) },
                 QueryTabViewModel query => new TabState
-                    { Database = query.Database, Text = query.Text, FilePath = query.FilePath, Dirty = query.IsDirty, Selected = selected.Contains(t) },
+                    { Database = query.Database, Text = query.Text, FilePath = query.FilePath, FileHash = query.FileHash, Dirty = query.IsDirty, Selected = selected.Contains(t) },
                 _ => null,
             }).OfType<TabState>()],
         };
@@ -1272,6 +1267,7 @@ public sealed partial class MainViewModel : ObservableObject
                 {
                     if (saved.FilePath is not null) query.MarkSaved(saved.FilePath);
                     if (saved.Dirty) query.MarkDirty();
+                    query.FileHash = saved.FileHash;
                 }
             }
             if (!state.Tabs.Any(t => t.Selected) && Tabs.Count > 0) SelectedTab = Tabs[Math.Clamp(state.SelectedTab, 0, Tabs.Count - 1)];
@@ -1283,6 +1279,8 @@ public sealed partial class MainViewModel : ObservableObject
             if (_restoring == primary) _restoring = null;
         }
         ScheduleSave();
+        await CheckOpenFilesAsync();
+        SelectQueryOf(SelectedTab);
     }
 
     private async Task<bool> ConfirmCloseQueryAsync(QueryTabViewModel query)
@@ -1291,7 +1289,7 @@ public sealed partial class MainViewModel : ObservableObject
         var name = query.FilePath is null ? query.ToolTip : System.IO.Path.GetFileName(query.FilePath);
         var sheet = new ConfirmViewModel($"Save {name}?", "Unsaved changes are lost.", "Save") { AlternativeText = "Don't save", IsSafe = true };
         if (!await ShowSheetAsync(sheet)) return false;
-        return sheet.ChoseAlternative || query.Save();
+        return sheet.ChoseAlternative || await SaveQueryAsync(query);
     }
 
     private IEnumerable<TableTabViewModel> TabsOf(SchemaNode node) =>

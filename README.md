@@ -9,6 +9,7 @@ What it does:
 
 - browse schemas, open tables, edit rows and save them in one transaction
 - SQL editor with autocomplete, error checking and formatting
+- open a folder of `.sql` files next to the editor; each folder can remember its connection
 - table designer (columns, indexes, foreign keys)
 - SSH tunnels and SSL
 - export to CSV / JSON / SQL, import connections from DBeaver, DataGrip, HeidiSQL
